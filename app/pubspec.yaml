@@ -3,7 +3,7 @@ description: "小小音樂家：2～5 歲的音樂玩具。"
 publish_to: 'none'
 
 # The version (also in lib/app/version.dart and CHANGELOG.md; test/version_test.dart checks they agree).
-version: 0.1.0+1
+version: 0.1.1+2
 
 environment:
   sdk: ^3.13.7

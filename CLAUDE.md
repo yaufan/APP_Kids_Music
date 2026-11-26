@@ -59,10 +59,18 @@
 ## 程式在哪裡
 - `app/lib/core/`：內容的名字（`content.dart`：玩具、樂器和琴鍵、十隻動物、三個速度、聽聽看的 12 種聲音、五個音和顏色）、規則（`music.dart`：樂團的時鐘 `MusicClock`、錄音的磁帶 `Tape`、木頭人什麼時候停 `FreezePlan`、聽聽看出題 `ListenRound`）、存檔的東西（`game.dart`：設定、最多 8 首小曲子、今天玩了多久、休息）、聲音引擎（`sounds.dart`：`EngineSounds` 用 soloud，`RecordingSounds` 給測試和示範影片）、`providers.dart`（含台上有哪些動物 `bandProvider`）、`store.dart`、`voice.dart`。
 - `app/lib/features/`：舞台首頁（`stage/`）、敲敲樂（`tap/`，琴鍵 `keys_view.dart` 三個地方共用）、動物樂團（`band/`）、音樂木頭人（`freeze/`）、高低快慢（`highlow/`）、錄下來（`record/`）、聽聽看（`listen/`）、休息（`rest/`）、家長關卡和家長模式（`parent/`）。
-- `app/lib/app/`：路由和休息時間（`app.dart`）、顏色（`theme.dart`）、所有的字（`strings.dart`）、共用的小元件（`widgets.dart`：`NeonButton`、`StageBackdrop`、`ToyPage`……）。
+- `app/lib/app/`：路由和休息時間（`app.dart` 的 `RestGuard`）、顏色（`theme.dart`）、所有的字（`strings.dart`）、共用的小元件（`widgets.dart`：`NeonButton`、`StageBackdrop`、`ToyPage`、`speak`、`HushOnLeave`、`Later`、`BackKey`……）；家長頁自己關掉在 `features/parent/parent_gate.dart`（`ParentWatch`）。
 - 圖：`design/art/`（`kit.py` 霓虹燈管畫法、`stage.py`、`animals.py`、`keys.py`、`ui.py`、`listen.py`、`icon.py`；`build.py all` 產生和檢查，`sheet` 看圖，`fluttercheck` 用真的 flutter_svg 比對）；約定在 `docs/art.md`。聲音：`design/sounds/make_sounds.py`（`README.md` 有每個檔）。
-- 測試：`test/rules_test.dart`（規則、樂團每個檔一樣長）、`art_test.dart`、`safety_test.dart`、`version_test.dart`、`toys_test.dart`（聲音開關、小鳥的第一下）、`flow_test.dart`（手機和平板、兩個難度、每個玩具，截圖 44 張）、`test/demo/demo_video_test.dart`。
+- 測試：`test/rules_test.dart`（規則、樂團每個檔一樣長、`Sitting`、`GateLock`）、`art_test.dart`、`safety_test.dart`、`version_test.dart`、`toys_test.dart`（聲音開關、小鳥的第一下）、`screens_test.dart`（返回鍵、背景、玩的時間、家長頁、聲音不疊、語音）、`flow_test.dart`（手機和平板、兩個難度、每個玩具，截圖 44 張）、`test/demo/demo_video_test.dart`。
 
-## 目前的狀態（2026-11-15）
+## 目前的狀態（2026-11-26）
 - 0.1.0 已發布（2026-11-15）：Releases 有三個 APK，App 和 Release 都成功；Secrets 加好了。
+- 0.1.1（修正版）做好了、測試都過了，推到工作分支 `claude/relaxed-albattani-6mbwpz`，**還沒發布**（還沒推 `main`，推之前要先問使用者）。修了：
+  - 返回鍵不會關掉 APP（`BackKey`）：玩具和家長模式回舞台，舞台和休息留著。
+  - APP 到背景：聲音引擎真的停下來（樂團、小曲子、片段停掉，`stopAudioDevice`），回來重新開、樂團一起重新開始所以對拍（`EngineSounds._sleep`、`_wake`）；音樂木頭人不再在背景計時、說「停！」（回來從新的一輪開始）；背景不說話（`appHidden`）。
+  - 玩的時間（`RestGuard`）：家長關卡和家長模式、背景的時間不算，也不算進「今天玩了多久」；手機時間往回調不會多玩、也不會提早結束休息；關掉再開 10 分鐘內接著算（`Sitting`）。
+  - 家長關卡和家長模式在 APP 到背景或 5 分鐘沒碰時自己關掉（`ParentWatch`）；答錯三次鎖 1 分鐘、再錯 5 分鐘、15 分鐘，存在檔案裡（`GateLock`）。
+  - 語音只念最新的一句、離開畫面停掉自己那句（`HushOnLeave`、`Later`）；Android 11 以上找得到語音引擎；不備份到雲端；CI 多檢查相機、聯絡人、相片權限。
+  - 小的：高低快慢的小鳥歌、聽聽看的聲音不會疊在一起（`playClip`，換題前停掉垃圾車）；舞台上的小曲子進玩具就停；聲音引擎開不起來會再試。
+- 留到以後的小問題：樂團的循環在聲音很多時可能被引擎暫停（`setInaudibleBehavior`，要手機確認）；每個聲音第一次響慢一點（沒有先載好）；家長的音量上限管不到語音。
 - 還沒在真手機上試過、沒用耳朵聽過聲音（垃圾車的〈少女的祈禱〉是憑記憶寫的，要聽聽看像不像）。soloud 的 Android 打包只能在 GitHub Actions 試。示範影片和截圖在 `app/build/`。

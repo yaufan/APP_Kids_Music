@@ -22,14 +22,14 @@ class ListenScreen extends ConsumerStatefulWidget {
   ConsumerState<ListenScreen> createState() => _ListenScreenState();
 }
 
-class _ListenScreenState extends ConsumerState<ListenScreen> {
+class _ListenScreenState extends ConsumerState<ListenScreen> with HushOnLeave {
   late final Sounds _sounds;
   late ListenRound _round;
   StreetSound? _right;
   StreetSound? _wrong;
   var _wiggle = 0;
   var _say = Strings.listenAsk;
-  Timer? _next;
+  Later? _next;
   Timer? _replay;
 
   @override
@@ -49,6 +49,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
   void dispose() {
     _next?.cancel();
     _replay?.cancel();
+    _sounds.stopClip();
     _sounds.release(this);
     super.dispose();
   }
@@ -56,9 +57,10 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
   ListenRound _make(StreetSound? last) =>
       ListenRound.make(ref.read(gameProvider).settings.level, ref.read(randomProvider), pool: StreetSound.values, last: last);
 
+  /// The question's sound, instead of any still playing (never two at once).
   void _ask() {
     if (!mounted) return;
-    _sounds.play(_round.answer.sound);
+    _sounds.playClip(_round.answer.sound);
   }
 
   void _pick(StreetSound s) {
@@ -67,7 +69,7 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
       _sounds.play('right');
       final find = Strings.goFind(s);
       final line = '${Strings.right(s)}$find';
-      speak(ref, line, en: s.en);
+      final said = speak(ref, line, en: s.en);
       setState(() {
         _right = s;
         _wrong = null;
@@ -76,16 +78,20 @@ class _ListenScreenState extends ConsumerState<ListenScreen> {
       _replay?.cancel();
       _replay = Timer(const Duration(milliseconds: 900), _ask);
       _next?.cancel();
-      _next = Timer(const Duration(milliseconds: 4200), () {
+      // The next question once the line has been said (a slow voice is not
+      // cut off), and the long garbage-truck song stops first.
+      _next = Later(const Duration(milliseconds: 4200), () {
         if (!mounted) return;
+        _sounds.stopClip();
         setState(() {
           _round = _make(_round.answer);
           _right = null;
           _say = Strings.listenAsk;
         });
         speak(ref, Strings.listenAsk);
+        _replay?.cancel();
         _replay = Timer(const Duration(milliseconds: 1400), _ask);
-      });
+      }, after: said);
     } else {
       speak(ref, Strings.thisIs(s), en: s.en);
       setState(() {

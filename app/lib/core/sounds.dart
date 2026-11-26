@@ -43,6 +43,11 @@ abstract interface class Sounds {
   /// song (or [stopSong]) cancels the one before, even one still loading.
   void playSong(List<(String, Duration)> notes);
   void stopSong();
+
+  /// A longer sound that replaces the one before, so two never sound at
+  /// once (聽聽看's sounds, the bird's song in 高低快慢); [stopClip] stops it.
+  void playClip(String sfx, {double volume = 1});
+  void stopClip();
 }
 
 /// Who wants which music: the one asked for last plays.
@@ -86,6 +91,10 @@ class SilentSounds implements Sounds {
   void playSong(List<(String, Duration)> notes) {}
   @override
   void stopSong() {}
+  @override
+  void playClip(String sfx, {double volume = 1}) {}
+  @override
+  void stopClip() {}
 }
 
 /// Remembers what was asked (tests, and the demo video's sound track).
@@ -184,6 +193,23 @@ class RecordingSounds implements Sounds {
     song = [];
     onChange?.call('songstop');
   }
+
+  /// The clip sounding now (null: none, or it was stopped).
+  String? clip;
+  var clipStops = 0;
+
+  @override
+  void playClip(String sfx, {double volume = 1}) {
+    clip = null;
+    play(sfx, volume: volume);
+    if (SoundKind.plays(sfx, effects: _effects)) clip = sfx;
+  }
+
+  @override
+  void stopClip() {
+    clip = null;
+    clipStops++;
+  }
 }
 
 /// The real sounds, through flutter_soloud: one engine mixes everything.
@@ -193,7 +219,11 @@ class RecordingSounds implements Sounds {
 ///   fades scheduled on the engine clock at the next bar line. The loops are
 ///   all exactly as long, so they can never drift apart.
 /// - A song is scheduled note by note against the engine clock in one go.
-/// - Quiet while the app is in the background (the band keeps time silently).
+/// - Out of sight, everything stops and the audio output is switched off
+///   (no battery used, nothing heard); back in sight the music comes back
+///   and the band starts again together, on the beat.
+/// - If the engine cannot start (a phone call, headphones changing), it is
+///   tried again the next time a sound is wanted.
 class EngineSounds implements Sounds {
   EngineSounds() {
     _life = AppLifecycleListener(onHide: () => _setAway(true), onShow: () => _setAway(false));
@@ -224,6 +254,13 @@ class EngineSounds implements Sounds {
   final _song = <SoundHandle>[];
   int _songTurn = 0;
 
+  SoundHandle? _clip;
+  int _clipTurn = 0;
+
+  /// The band as last started (its loops start again on coming back).
+  Tempo? _bandTempo;
+  List<Animal> _bandAvailable = const [];
+
   SoLoud get _s => SoLoud.instance;
 
   Future<bool> _init() => _ready ??= () async {
@@ -233,6 +270,9 @@ class EngineSounds implements Sounds {
           _s.setGlobalVolume(_away ? 0 : _volume);
           return true;
         } catch (_) {
+          // Tried again next time (a call or headphones may have been in
+          // the way): the app is not left silent until it is restarted.
+          _ready = null;
           return false;
         }
       }();
@@ -249,6 +289,38 @@ class EngineSounds implements Sounds {
     _away = away;
     if (_s.isInitialized) _s.setGlobalVolume(away ? 0 : _volume);
     _updateMusic();
+    if (away) {
+      _sleep();
+    } else {
+      _wake();
+    }
+  }
+
+  /// Out of sight: the band's loops, a song and a clip stop (the band is
+  /// remembered), then the audio output is switched off.
+  void _sleep() {
+    _bandTurn++;
+    final band = _stopBand();
+    stopSong();
+    stopClip();
+    unawaited(() async {
+      await band;
+      try {
+        if (_away && _s.isInitialized) await _s.stopAudioDevice(force: true);
+      } catch (_) {}
+    }());
+  }
+
+  /// Back in sight: the output on again, and the band (if it was playing)
+  /// starts again with every loop together, so it is on the beat.
+  void _wake() {
+    unawaited(() async {
+      try {
+        if (_s.isInitialized) await _s.startAudioDevice();
+      } catch (_) {}
+    }());
+    final tempo = _bandTempo;
+    if (tempo != null) bandStart(tempo, _bandAvailable, _singing);
   }
 
   @override
@@ -318,9 +390,12 @@ class EngineSounds implements Sounds {
   void bandStart(Tempo tempo, List<Animal> available, Set<Animal> singing) {
     final turn = ++_bandTurn;
     _singing = {...singing};
+    _bandTempo = tempo;
+    _bandAvailable = [...available];
     unawaited(() async {
       await _stopBand();
-      if (!await _init() || turn != _bandTurn) return;
+      // Out of sight: it starts on coming back.
+      if (_away || !await _init() || turn != _bandTurn) return;
       final sources = <Animal, AudioSource>{};
       for (final a in available) {
         final src = await _load(a.loop(tempo));
@@ -372,6 +447,7 @@ class EngineSounds implements Sounds {
   void bandStop() {
     _bandTurn++;
     _singing = {};
+    _bandTempo = null;
     unawaited(_stopBand());
   }
 
@@ -390,6 +466,7 @@ class EngineSounds implements Sounds {
   @override
   void playSong(List<(String, Duration)> notes) {
     stopSong();
+    if (_away) return;
     final turn = _songTurn;
     unawaited(() async {
       if (!await _init()) return;
@@ -421,6 +498,35 @@ class EngineSounds implements Sounds {
         } catch (_) {}
       }());
     }
+  }
+
+  @override
+  void playClip(String sfx, {double volume = 1}) {
+    stopClip();
+    if (!SoundKind.plays(sfx, effects: _effects) || _away || sfx.isEmpty) return;
+    final turn = _clipTurn;
+    unawaited(() async {
+      if (!await _init()) return;
+      final src = await _load(sfx);
+      // Another clip, or a stop, while this one was loading.
+      if (src == null || turn != _clipTurn) return;
+      try {
+        _clip = _s.play(src, volume: volume);
+      } catch (_) {}
+    }());
+  }
+
+  @override
+  void stopClip() {
+    _clipTurn++;
+    final h = _clip;
+    _clip = null;
+    if (h == null) return;
+    unawaited(() async {
+      try {
+        await _s.stop(h);
+      } catch (_) {}
+    }());
   }
 
   void dispose() => _life.dispose();

@@ -32,7 +32,7 @@ class RecordScreen extends ConsumerStatefulWidget {
 
 enum _Mode { idle, recording, playing }
 
-class _RecordScreenState extends ConsumerState<RecordScreen> with SingleTickerProviderStateMixin {
+class _RecordScreenState extends ConsumerState<RecordScreen> with SingleTickerProviderStateMixin, HushOnLeave {
   late final Sounds _sounds;
   late final GameNotifier _game;
   late final DateTime Function() _clock;

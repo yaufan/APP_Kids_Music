@@ -332,12 +332,53 @@ void main() {
       expect(g.today!.opens, {Toy.tap: 1}, reason: 'a new day starts over');
     });
 
-    test('a phone clock moved back to before the rest does not keep the child waiting', () {
+    test('a phone clock moved back to before the rest does not end it early (RestGuard starts its hour again)', () {
       final now = DateTime(2026, 11, 15, 10);
       final g = const Game().rest(now);
       expect(g.resting(now), isTrue);
-      expect(g.resting(now.subtract(const Duration(minutes: 5))), isFalse);
-      expect(g.resting(now.subtract(const Duration(days: 1))), isFalse);
+      expect(g.resting(now.subtract(const Duration(minutes: 5))), isTrue);
+      expect(g.resting(now.add(const Duration(minutes: 61))), isFalse);
+    });
+
+    test('the sitting goes on when the app opens again within ten minutes', () {
+      final seen = DateTime(2026, 11, 15, 10);
+      const played = 8 * 60;
+      final s = Sitting(played, seen);
+      expect(s.usedAt(seen.add(const Duration(minutes: 9))), const Duration(minutes: 8));
+      expect(s.usedAt(seen.add(const Duration(minutes: 10))), Duration.zero, reason: 'a rest: a new sitting');
+      expect(s.usedAt(seen.subtract(const Duration(hours: 3))), const Duration(minutes: 8), reason: 'a clock moved back gives nothing extra');
+      final back = Game.fromJson(const Game().copyWith(sitting: s).toJson());
+      expect(back.sitting!.played, played);
+      expect(back.sitting!.seenAt, seen);
+      expect(Sitting.fromJson({'played': -3, 'seenAt': 'x'}), isNull);
+      expect(const Game().rest(seen).sitting!.played, 0, reason: 'a rest ends the sitting');
+    });
+
+    test('the gate locks for 1, 5, then 15 minutes, a right answer starts again, and a clock moved back cannot lock it for ever', () {
+      final t = DateTime(2026, 11, 15, 10);
+      var g = const GateLock();
+      g = g.miss(t).miss(t);
+      expect(g.lockedNow(t), isFalse, reason: 'two wrong answers');
+      g = g.miss(t);
+      expect(g.leftAt(t), const Duration(minutes: 1));
+      expect(g.lockedNow(t.add(const Duration(seconds: 61))), isFalse);
+      final t2 = t.add(const Duration(minutes: 2));
+      g = g.miss(t2).miss(t2).miss(t2);
+      expect(g.leftAt(t2), const Duration(minutes: 5));
+      final t3 = t2.add(const Duration(minutes: 6));
+      g = g.miss(t3).miss(t3).miss(t3);
+      expect(g.leftAt(t3), const Duration(minutes: 15));
+      final t4 = t3.add(const Duration(minutes: 16));
+      g = g.miss(t4).miss(t4).miss(t4);
+      expect(g.leftAt(t4), const Duration(minutes: 15), reason: 'no longer than fifteen');
+      final past = t4.subtract(const Duration(days: 365));
+      expect(g.leftAt(past), lessThanOrEqualTo(const Duration(minutes: 15)));
+      expect(g.anchoredAt(past).lockedAt, past, reason: 'the lock starts again from the moved clock');
+      expect(g.anchoredAt(past).lockedNow(past.add(const Duration(minutes: 16))), isFalse);
+      final back = GateLock.fromJson(g.toJson());
+      expect(back.lockouts, g.lockouts);
+      expect(back.lockedAt, g.lockedAt);
+      expect(Game.fromJson(const Game().copyWith(gate: g).toJson()).gate.leftAt(t4), const Duration(minutes: 15));
     });
 
     test('free version: the first six animals, and 錄下來 and 聽聽看 are locked', () {

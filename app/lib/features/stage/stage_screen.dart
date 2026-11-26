@@ -29,7 +29,7 @@ class StageScreen extends ConsumerStatefulWidget {
   ConsumerState<StageScreen> createState() => _StageScreenState();
 }
 
-class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProviderStateMixin {
+class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProviderStateMixin, HushOnLeave {
   late final Sounds _sounds;
   late final AnimationController _balloon = AnimationController(vsync: this, duration: const Duration(seconds: 9));
   Timer? _happen;
@@ -63,9 +63,14 @@ class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProv
     _happen?.cancel();
     _tick?.cancel();
     _balloon.dispose();
+    _leave();
     _sounds.release(this);
     super.dispose();
   }
+
+  /// A song from a tape does not go on into a toy (or parent mode, or the
+  /// rest).
+  void _leave() => _sounds.stopSong();
 
   /// Something small happens now and then: a balloon, or a new light.
   void _happening(int n) {
@@ -89,6 +94,7 @@ class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProv
 
   Future<void> _parent() async {
     if (!await showParentGate(context) || !mounted) return;
+    _leave();
     context.go('/parent');
   }
 
@@ -102,6 +108,7 @@ class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProv
     }
     _sounds.play('open');
     ref.read(gameProvider.notifier).change((g) => g.opened(t, ref.read(clockProvider)()));
+    _leave();
     context.go('/toy/${t.name}');
   }
 
@@ -187,8 +194,11 @@ class _StageScreenState extends ConsumerState<StageScreen> with SingleTickerProv
     setState(() => _hops++);
   }
 
+  /// The stage is home: the back key stays here.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => BackKey(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final g = ref.watch(gameProvider);
     final s = g.settings;
     final toys = [for (final t in Toy.values) if (s.shows(t)) t];

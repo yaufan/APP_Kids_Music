@@ -45,7 +45,7 @@ class _Drag {
   bool held = false;
 }
 
-class _BandScreenState extends ConsumerState<BandScreen> with SingleTickerProviderStateMixin {
+class _BandScreenState extends ConsumerState<BandScreen> with SingleTickerProviderStateMixin, HushOnLeave {
   late final Sounds _sounds;
   final _stageKey = GlobalKey();
   final _bodyKey = GlobalKey();

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/content.dart';
+import '../core/game.dart';
 import '../core/providers.dart';
 import '../features/band/band_screen.dart';
 import '../features/freeze/freeze_screen.dart';
@@ -82,17 +83,26 @@ class LittleMusicianApp extends ConsumerWidget {
   }
 }
 
-/// Keeps the parent's play time: when the sitting has gone on for the
-/// minutes they set, the lights go out one by one; an hour later (or when a
-/// parent says so) play can go on. Away from the app for ten minutes counts
-/// as a rest. It also counts today's minutes for the parent page.
+/// Keeps the parent's play time (docs/design.md 「每次玩多久」): when the
+/// sitting has gone on for the minutes they set, the lights go out one by
+/// one; an hour later (or when a parent says so) play can go on. Time at
+/// the parent gate and in parent mode is not the child's play time, and
+/// neither is time with the app out of sight: nothing is checked then and
+/// no rest starts. Away (or closed) for ten minutes counts as a rest;
+/// closed for less, the sitting goes on where it was ([Sitting], saved
+/// every [saveEvery] seconds and when the app goes out of sight). A phone
+/// clock moved back gives no extra time and does not end a rest early. It
+/// also counts today's minutes for the parent page (play time only).
 class RestGuard extends ConsumerStatefulWidget {
   const RestGuard({super.key, required this.child});
 
   final Widget child;
 
   static const check = Duration(seconds: 2);
-  static const awayIsRest = Duration(minutes: 10);
+  static const awayIsRest = Sitting.keep;
+
+  /// The sitting is saved this often (seconds).
+  static const saveEvery = 30;
 
   @override
   ConsumerState<RestGuard> createState() => _RestGuardState();
@@ -101,25 +111,54 @@ class RestGuard extends ConsumerStatefulWidget {
 class _RestGuardState extends ConsumerState<RestGuard> {
   Timer? _timer;
   AppLifecycleListener? _life;
+  late final GoRouter _router;
   DateTime? _away;
-  DateTime? _counted;
+
+  /// When a parent page (the gate, parent mode) was opened, and the time
+  /// spent on them not given back to the child yet. Looked at the moment a
+  /// page opens or closes, not only on the next check.
+  DateTime? _parentSince;
+  var _parentFor = Duration.zero;
+
+  /// The phone's clock at the last check (to see it moved back).
+  DateTime? _last;
+  var _unsaved = 0;
+
+  /// The play time used when today's minutes were last added to.
+  var _usedSaved = Duration.zero;
+
+  /// The clock (kept, so a page closing while the app itself closes can
+  /// still be looked at).
+  late final DateTime Function() _clock;
+
+  DateTime get _now => _clock();
+
+  String get _path => _router.routerDelegate.currentConfiguration.isEmpty ? '' : _router.state.matchedLocation;
 
   @override
   void initState() {
     super.initState();
     ref.read(sessionStartProvider);
-    _counted = ref.read(clockProvider)();
+    _clock = ref.read(clockProvider);
+    _router = ref.read(routerProvider);
+    // A sitting that goes on was counted before the app was closed.
+    _usedSaved = ref.read(sessionStartProvider.notifier).usedAt(_now);
+    _router.routerDelegate.addListener(_lookParent);
+    ParentGatePage.showing.addListener(_lookParent);
     _timer = Timer.periodic(RestGuard.check, (_) => _check());
     _life = AppLifecycleListener(
       onHide: () {
-        _count();
-        _away = ref.read(clockProvider)();
+        final now = _now;
+        _away = now;
+        _lookParent();
+        _giveBackParent();
+        _save(now);
       },
       onShow: () {
         final away = _away;
         _away = null;
-        _counted = ref.read(clockProvider)();
-        if (away != null && ref.read(clockProvider)().difference(away) >= RestGuard.awayIsRest) ref.read(sessionStartProvider.notifier).restart();
+        if (away != null) _back(away);
+        _lookParent();
         _check();
       },
     );
@@ -129,43 +168,124 @@ class _RestGuardState extends ConsumerState<RestGuard> {
   void dispose() {
     _timer?.cancel();
     _life?.dispose();
+    _router.routerDelegate.removeListener(_lookParent);
+    ParentGatePage.showing.removeListener(_lookParent);
     super.dispose();
   }
 
-  /// Adds the minutes played since the last count (every half minute or so).
-  void _count({bool force = true}) {
-    final now = ref.read(clockProvider)();
-    final from = _counted;
-    if (from == null) return;
-    final d = now.difference(from);
-    if (!force && d < const Duration(seconds: 30)) return;
-    _counted = now;
-    if (d > Duration.zero && d < const Duration(hours: 2)) ref.read(gameProvider.notifier).change((g) => g.played(d, now));
+  /// A page opened or closed (or the app went out of sight): time on a
+  /// parent page starts or stops counting as the parent's.
+  void _lookParent() {
+    if (!mounted) return;
+    final now = _now;
+    if (_away == null && _parentOpen(_path)) {
+      _parentSince ??= now;
+      return;
+    }
+    final since = _parentSince;
+    if (since == null) return;
+    _parentSince = null;
+    final d = now.difference(since);
+    if (!d.isNegative) _parentFor += d;
   }
 
+  /// Back from the background, gone since [away]: ten minutes or more is a
+  /// rest (a new sitting); less is not the child's play time either, so the
+  /// sitting goes on where it was (a clock moved back meanwhile makes the
+  /// time gone negative and takes that back too).
+  void _back(DateTime away) {
+    final now = _now;
+    final gone = now.difference(away);
+    _last = now;
+    if (gone >= RestGuard.awayIsRest) {
+      ref.read(sessionStartProvider.notifier).restart();
+      if (_parentSince != null) _parentSince = now;
+      return;
+    }
+    _moveSitting(gone);
+    final since = ref.read(gameProvider).restSince;
+    if (gone.isNegative && since != null) ref.read(gameProvider.notifier).change((g) => g.copyWith(restSince: since.add(gone)));
+  }
+
+  /// Moves the sitting (and a parent page's start, so its time is not given
+  /// back twice) by [d].
+  void _moveSitting(Duration d) {
+    ref.read(sessionStartProvider.notifier).shift(d);
+    final p = _parentSince;
+    if (p != null) _parentSince = p.add(d);
+  }
+
+  /// The time on parent pages is not played: the sitting starts that much
+  /// later.
+  void _giveBackParent() {
+    if (_parentFor <= Duration.zero) return;
+    ref.read(sessionStartProvider.notifier).shift(_parentFor);
+    _parentFor = Duration.zero;
+  }
+
+  /// Keeps the sitting, so an app closed and opened again soon goes on,
+  /// and adds the play time since the last time to today's minutes (only
+  /// play: the sitting already leaves out parent mode and the background).
+  void _save(DateTime now) {
+    _unsaved = 0;
+    final used = ref.read(sessionStartProvider.notifier).usedAt(now);
+    final resting = ref.read(gameProvider).restSince != null;
+    // A new sitting started since (a rest, or ten minutes away): all of it.
+    final add = resting ? Duration.zero : (used >= _usedSaved ? used - _usedSaved : used);
+    _usedSaved = used;
+    ref.read(gameProvider.notifier).change((g) {
+      var next = add > Duration.zero ? g.played(add, now) : g;
+      if (!resting) next = next.copyWith(sitting: Sitting(used.inSeconds, now));
+      return next;
+    });
+  }
+
+  bool _parentOpen(String path) => path.startsWith('/parent') || ParentGatePage.showing.value > 0;
+
   void _check() {
-    if (!mounted) return;
-    final now = ref.read(clockProvider)();
+    // Nothing while the app is out of sight (its timer can go on in the
+    // background): that time is not played, and it is given back on return.
+    if (!mounted || _away != null) return;
+    final now = _now;
+    final game = ref.read(gameProvider.notifier);
+    // The phone's clock moved back: the sitting moves back with it, and so
+    // does a rest (it neither ends early nor lasts longer).
+    final last = _last;
+    _last = now;
+    if (last != null && now.isBefore(last)) {
+      final back = now.difference(last);
+      _moveSitting(back);
+      final since = ref.read(gameProvider).restSince;
+      if (since != null) game.change((g) => g.copyWith(restSince: since.add(back)));
+    }
+    // A rest that seems to start later than now (the clock was moved back
+    // while the app was closed) starts now: at most an hour more.
+    final since = ref.read(gameProvider).restSince;
+    if (since != null && now.isBefore(since)) game.change((g) => g.copyWith(restSince: now));
     final g = ref.read(gameProvider);
-    final router = ref.read(routerProvider);
-    final path = router.state.matchedLocation;
-    if (path.startsWith('/parent')) return;
+    final router = _router;
+    final path = _path;
+    _lookParent();
+    _giveBackParent();
+    if (_parentOpen(path) || path.isEmpty) return;
     if (g.restSince != null) {
-      _counted = now;
       if (g.resting(now)) {
         if (path != '/rest') router.go('/rest');
         return;
       }
-      ref.read(gameProvider.notifier).change((g) => g.playOn());
+      game.change((g) => g.playOn());
       ref.read(sessionStartProvider.notifier).restart();
+      _save(now);
       if (path == '/rest') router.go('/');
       return;
     }
     if (path == '/rest') return;
-    _count(force: false);
-    if (now.difference(ref.read(sessionStartProvider)) >= Duration(minutes: g.settings.minutes)) {
-      _count();
-      ref.read(gameProvider.notifier).change((g) => g.rest(now));
+    _unsaved += RestGuard.check.inSeconds;
+    if (_unsaved >= RestGuard.saveEvery) _save(now);
+    final over = ref.read(sessionStartProvider.notifier).usedAt(now) - Duration(minutes: g.settings.minutes);
+    if (!over.isNegative) {
+      _save(now);
+      game.change((g) => g.rest(now));
       router.go('/rest');
     }
   }

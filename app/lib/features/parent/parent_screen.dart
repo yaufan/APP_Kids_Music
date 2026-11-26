@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import '../../app/strings.dart';
 import '../../app/theme.dart';
 import '../../app/version.dart';
+import '../../app/widgets.dart';
 import '../../core/content.dart';
 import '../../core/game.dart';
 import '../../core/providers.dart';
 import '../record/record_screen.dart' show songNotes;
+import 'parent_gate.dart';
 
 /// Parent mode (after the gate): the age, the play time, which toys, sounds
 /// and the loudest, the child's songs, today, and the full version.
@@ -62,7 +64,7 @@ class ParentScreen extends ConsumerWidget {
     const note = TextStyle(fontSize: 14, height: 1.5, color: Neon.parentSoft);
     final today = g.today != null && g.today!.day == Today.key(now) ? g.today : null;
 
-    return Theme(
+    final page = Theme(
       data: NeonTheme.parent(),
       child: Scaffold(
         backgroundColor: Neon.parentBg,
@@ -152,6 +154,13 @@ class ParentScreen extends ConsumerWidget {
           ]),
         ]),
       ),
+    );
+    // The back key goes to the stage, like the close button; the page also
+    // closes by itself when the app goes out of sight or after five minutes
+    // untouched (the child's side comes back).
+    return BackKey(
+      onBack: () => context.go('/'),
+      child: ParentWatch(onLeave: () => context.go('/'), child: page),
     );
   }
 }

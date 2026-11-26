@@ -91,9 +91,9 @@ abstract final class Strings {
   static const callParent = '請爸爸媽媽來幫忙喔！';
   static const parentGateTitle = '家長確認';
   static String gateQuestion(String a, String b) => '$a 加 $b 等於多少？';
-  static const gateRules = '答錯三次要等一分鐘。';
+  static const gateRules = '答錯三次要等一分鐘，再錯會等更久。';
   static const wrongAnswer = '不對喔，換一題。';
-  static String gateWait(int s) => '請等 $s 秒再試';
+  static String gateWait(Duration left) => left > const Duration(minutes: 1) ? '請等 ${(left.inSeconds / 60).ceil()} 分鐘再試' : '請等 ${left.inSeconds + (left.inMilliseconds % 1000 > 0 ? 1 : 0)} 秒再試';
   static const backspace = '刪掉';
   static const cancel = '取消';
 

@@ -24,7 +24,7 @@ class RestScreen extends ConsumerStatefulWidget {
   ConsumerState<RestScreen> createState() => _RestScreenState();
 }
 
-class _RestScreenState extends ConsumerState<RestScreen> with SingleTickerProviderStateMixin {
+class _RestScreenState extends ConsumerState<RestScreen> with SingleTickerProviderStateMixin, HushOnLeave {
   late final Sounds _sounds;
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 9))..addListener(_onTick);
   var _out = 0;
@@ -68,7 +68,9 @@ class _RestScreenState extends ConsumerState<RestScreen> with SingleTickerProvid
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => BackKey(child: _page());
+
+  Widget _page() => Scaffold(
         backgroundColor: Neon.night,
         body: AnimatedBuilder(
           animation: _c,

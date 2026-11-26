@@ -21,7 +21,7 @@ class HighLowScreen extends ConsumerStatefulWidget {
   ConsumerState<HighLowScreen> createState() => _HighLowScreenState();
 }
 
-class _HighLowScreenState extends ConsumerState<HighLowScreen> {
+class _HighLowScreenState extends ConsumerState<HighLowScreen> with HushOnLeave {
   late final Sounds _sounds;
   final _stairsKey = GlobalKey();
   final _speedKey = GlobalKey();
@@ -43,6 +43,7 @@ class _HighLowScreenState extends ConsumerState<HighLowScreen> {
 
   @override
   void dispose() {
+    _sounds.stopClip();
     _sounds.release(this);
     super.dispose();
   }
@@ -99,7 +100,9 @@ class _HighLowScreenState extends ConsumerState<HighLowScreen> {
       _tempo = t;
       _say = say;
     });
-    _sounds.play(Animal.bird.loop(t), volume: 0.8);
+    // The bird's song at the new speed replaces the one before (moving the
+    // slider back and forth does not pile songs up).
+    _sounds.playClip(Animal.bird.loop(t), volume: 0.8);
     speak(ref, say);
   }
 

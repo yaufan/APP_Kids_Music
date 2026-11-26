@@ -25,8 +25,9 @@ class FreezeScreen extends ConsumerStatefulWidget {
   ConsumerState<FreezeScreen> createState() => _FreezeScreenState();
 }
 
-class _FreezeScreenState extends ConsumerState<FreezeScreen> {
+class _FreezeScreenState extends ConsumerState<FreezeScreen> with HushOnLeave {
   late final Sounds _sounds;
+  AppLifecycleListener? _life;
   late final FreezePlan _plan;
   List<FreezePhase> _round = [];
   var _at = 0;
@@ -49,15 +50,38 @@ class _FreezeScreenState extends ConsumerState<FreezeScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) speak(ref, '${Toy.freeze.zh}！${Strings.freezeHint}');
     });
+    // Out of sight the game waits: no stops, no 「停！」 said to an empty
+    // room. Back in sight it starts again with the music.
+    _life = AppLifecycleListener(onHide: _pause, onShow: _resume);
     _newRound();
   }
 
   @override
   void dispose() {
+    _life?.dispose();
     _timer?.cancel();
     _cheerTimer?.cancel();
     _sounds.release(this);
     super.dispose();
+  }
+
+  void _pause() {
+    _timer?.cancel();
+    _cheerTimer?.cancel();
+  }
+
+  /// A fresh round from the music, with no cheer for the time away.
+  void _resume() {
+    if (!mounted) return;
+    _round = _plan.round();
+    _at = 0;
+    _tapsInStop = 0;
+    _cheer = false;
+    _peek = null;
+    _now = FreezeKind.play;
+    _say = Strings.freezeHint;
+    _sounds.hold(this, Music.freeze);
+    _enter();
   }
 
   void _newRound() {

@@ -18,7 +18,7 @@ class TapScreen extends ConsumerStatefulWidget {
   ConsumerState<TapScreen> createState() => _TapScreenState();
 }
 
-class _TapScreenState extends ConsumerState<TapScreen> {
+class _TapScreenState extends ConsumerState<TapScreen> with HushOnLeave {
   late final Sounds _sounds;
   var _instrument = Instrument.xylo;
   var _hits = 0;

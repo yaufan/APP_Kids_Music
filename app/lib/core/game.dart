@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'content.dart';
 
 /// What the parent set (docs/design.md 「家長模式」).
@@ -165,36 +167,134 @@ class Today {
   }
 }
 
+/// The sitting under way, kept so that closing the app and opening it
+/// again soon goes on with the same play time (docs/design.md 「每次玩多久」):
+/// how long it has been played, and when the app was last in sight.
+class Sitting {
+  const Sitting(this.played, this.seenAt);
+
+  /// Seconds of play time used so far.
+  final int played;
+  final DateTime seenAt;
+
+  /// Away (or closed) this long is a rest: the next sitting starts afresh.
+  static const keep = Duration(minutes: 10);
+
+  /// How much of the play time is used up when the app opens at [now]:
+  /// back within [keep] it goes on (the time away does not count, and a
+  /// clock moved back meanwhile gives nothing extra); later it starts again.
+  Duration usedAt(DateTime now) => now.difference(seenAt) >= keep ? Duration.zero : Duration(seconds: played);
+
+  Map<String, dynamic> toJson() => {'played': played, 'seenAt': seenAt.toIso8601String()};
+
+  static Sitting? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final p = j['played'], at = j['seenAt'];
+    final seen = at is String ? DateTime.tryParse(at) : null;
+    if (p is! int || p < 0 || seen == null) return null;
+    return Sitting(math.min(p, 24 * 3600), seen);
+  }
+}
+
+/// The parent gate's lock after wrong answers (kept, so closing the app
+/// does not open it): three wrong in a row lock it for a minute, the next
+/// three for five, then fifteen; a right answer starts it all again.
+class GateLock {
+  const GateLock({this.misses = 0, this.lockouts = 0, this.lockedAt});
+
+  /// Wrong answers since the last lock (or the last right answer).
+  final int misses;
+
+  /// Locks so far (each one longer).
+  final int lockouts;
+  final DateTime? lockedAt;
+
+  static const missesToLock = 3;
+  static const lengths = [Duration(minutes: 1), Duration(minutes: 5), Duration(minutes: 15)];
+
+  /// How long the latest lock lasts.
+  Duration get length => lengths[(lockouts - 1).clamp(0, lengths.length - 1)];
+
+  /// How long is left of the lock at [now] (zero: open). A phone clock
+  /// moved back before the lock counts as the lock just starting, so it
+  /// never lasts longer than its length.
+  Duration leftAt(DateTime now) {
+    final at = lockedAt;
+    if (at == null) return Duration.zero;
+    final gone = now.difference(at);
+    final left = length - (gone.isNegative ? Duration.zero : gone);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  bool lockedNow(DateTime now) => leftAt(now) > Duration.zero;
+
+  /// A wrong answer at [now].
+  GateLock miss(DateTime now) {
+    final m = misses + 1;
+    if (m < missesToLock) return GateLock(misses: m, lockouts: lockouts, lockedAt: lockedAt);
+    return GateLock(lockouts: lockouts + 1, lockedAt: now);
+  }
+
+  /// The clock was moved back before the lock: it starts at [now] instead.
+  GateLock anchoredAt(DateTime now) {
+    final at = lockedAt;
+    return at != null && now.isBefore(at) ? GateLock(misses: misses, lockouts: lockouts, lockedAt: now) : this;
+  }
+
+  Map<String, dynamic> toJson() => {'misses': misses, 'lockouts': lockouts, if (lockedAt != null) 'lockedAt': lockedAt!.toIso8601String()};
+
+  static GateLock fromJson(dynamic j) {
+    if (j is! Map) return const GateLock();
+    final m = j['misses'], l = j['lockouts'], at = j['lockedAt'];
+    return GateLock(
+      misses: m is int && m >= 0 && m < missesToLock ? m : 0,
+      lockouts: l is int && l >= 0 ? math.min(l, 99) : 0,
+      lockedAt: at is String ? DateTime.tryParse(at) : null,
+    );
+  }
+}
+
 /// Everything kept: the settings, the songs (newest first, at most 8), today,
 /// and when the rest began. One small file (store.dart).
 class Game {
-  const Game({this.settings = const Settings(), this.songs = const [], this.today, this.restSince});
+  const Game({this.settings = const Settings(), this.songs = const [], this.today, this.restSince, this.sitting, this.gate = const GateLock()});
 
   final Settings settings;
   final List<Song> songs;
   final Today? today;
   final DateTime? restSince;
 
+  /// The sitting under way (null: none saved yet).
+  final Sitting? sitting;
+
+  /// The parent gate's lock after wrong answers.
+  final GateLock gate;
+
   static const maxSongs = 8;
   static const restLength = Duration(hours: 1);
 
   /// Within the hour after the rest began (a phone clock moved back to before
   /// it does not keep the child waiting).
+  /// Whether the rest is still on at [now]. A phone clock moved back to
+  /// before the rest began keeps it on (RestGuard then starts the hour
+  /// again from then, so it does not last for ever either).
   bool resting(DateTime now) {
     final since = restSince;
     if (since == null) return false;
-    final d = now.difference(since);
-    return !d.isNegative && d < restLength;
+    return now.difference(since) < restLength;
   }
 
-  Game copyWith({Settings? settings, List<Song>? songs, Today? today, DateTime? restSince, bool clearRest = false}) => Game(
+  Game copyWith({Settings? settings, List<Song>? songs, Today? today, DateTime? restSince, bool clearRest = false, Sitting? sitting, GateLock? gate}) => Game(
         settings: settings ?? this.settings,
         songs: songs ?? this.songs,
         today: today ?? this.today,
         restSince: clearRest ? null : (restSince ?? this.restSince),
+        sitting: sitting ?? this.sitting,
+        gate: gate ?? this.gate,
       );
 
-  Game rest(DateTime now) => copyWith(restSince: now);
+  /// The play time ran out at [now]; the sitting is over.
+  Game rest(DateTime now) => copyWith(restSince: now, sitting: Sitting(0, now));
   Game playOn() => copyWith(clearRest: true);
 
   /// A new song goes first; the oldest drops off past [maxSongs]. An empty one is not kept.
@@ -230,6 +330,8 @@ class Game {
         'songs': [for (final s in songs) s.toJson()],
         if (today != null) 'today': today!.toJson(),
         if (restSince != null) 'restSince': restSince!.toIso8601String(),
+        if (sitting != null) 'sitting': sitting!.toJson(),
+        'gate': gate.toJson(),
       };
 
   /// Whatever the file holds, a game comes out (a broken part is left out).
@@ -244,6 +346,8 @@ class Game {
       ].take(maxSongs).toList(),
       today: Today.fromJson(j['today']),
       restSince: rest is String ? DateTime.tryParse(rest) : null,
+      sitting: Sitting.fromJson(j['sitting']),
+      gate: GateLock.fromJson(j['gate']),
     );
   }
 }
